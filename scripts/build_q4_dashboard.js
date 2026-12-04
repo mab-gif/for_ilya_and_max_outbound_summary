@@ -5,7 +5,7 @@ const { spawnSync } = require('child_process');
 const ROOT = path.resolve(__dirname, '..');
 const DIR = path.join(ROOT, 'reports/q4-touches-dashboard');
 const PEOPLE = ['Маша', 'Лиза', 'Саша'];
-const FIELDS = ['new', 'continuing', 'wait_task', 'demo_kp', 'handed'];
+const FIELDS = ['new', 'live', 'wait_task', 'demo_kp', 'handed'];
 const DAY = 86400000;
 // Период отчёта задаётся в config.json: from — первый день, until — последний возможный день.
 const CONFIG = JSON.parse(fs.readFileSync(path.join(ROOT, 'config.json'), 'utf8'));
@@ -44,18 +44,21 @@ function aggregate(raw) {
       if (!reverted && !returned) arrivals.push(e);
     });
   }
-  // Понедельник 00:00 по Москве для момента t.
-  const weekStart = (t) => { const d = new Date(t + 3 * 3600000); const day = (d.getUTCDay() + 6) % 7; return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - day) - 3 * 3600000; };
+  // Живые диалоги: этапы из config.json (stages.live) — ответили, разговор идёт, команде ещё не передан.
+  const liveStages = new Set((CONFIG.stages && CONFIG.stages.live) || []);
+  if (!liveStages.size) throw new Error('В config.json не заданы этапы для live');
+  // Этап карточки на момент t: from первого перехода после t, иначе текущий этап.
+  const stageAt = (l, t) => {
+    const after = (grouped.get(l.id) || []).find(e => Date.parse(e.created_at) > t);
+    return after ? after.from_status_id : l.status_id;
+  };
   function period(a,b) {
     const inside = x => Date.parse(x.created_at) >= a && Date.parse(x.created_at) <= b;
     return PEOPLE.map(newbiz => {
       const owned = leads.filter(l => l.newbiz === newbiz);
-      // Продолжающийся = контакт заведён раньше недели (пн–вс), в которую было касание (заметка или смена этапа).
-      // За месяц и весь период — уникальные контакты, которые были продолжающимися хотя бы в одну неделю.
-      const continuing = new Set([...notes.filter(inside), ...events.filter(e => e.type === 'lead_status_changed' && inside(e))]
-        .filter(x => { const l = byId.get(x.lead_id); return l && l.newbiz === newbiz && Date.parse(l.created_at) < weekStart(Date.parse(x.created_at)); })
-        .map(x => x.lead_id)).size;
-      const row = {newbiz, new: owned.filter(inside).length, continuing};
+      // Живые диалоги — снимок на последний момент периода (b), а не сумма за период.
+      const live = owned.filter(l => Date.parse(l.created_at) <= b && liveStages.has(stageAt(l, b))).length;
+      const row = {newbiz, new: owned.filter(inside).length, live};
       for (const [key,id] of Object.entries(stages)) row[key] = new Set(arrivals.filter(e => inside(e) && id.has(e.to_status_id) && byId.get(e.lead_id).newbiz === newbiz).map(e => e.lead_id)).size;
       return row;
     });
