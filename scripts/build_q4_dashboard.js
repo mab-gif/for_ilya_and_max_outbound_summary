@@ -52,12 +52,17 @@ function aggregate(raw) {
     const after = (grouped.get(l.id) || []).find(e => Date.parse(e.created_at) > t);
     return after ? after.from_status_id : l.status_id;
   };
-  function period(a,b) {
+  // Был ли контакт в живом диалоге хотя бы раз за [a, b]: стоял в таком этапе на начало или пришёл в него внутри.
+  const liveDuring = (l, a, b) => Date.parse(l.created_at) <= b && (liveStages.has(stageAt(l, a)) ||
+    arrivals.some(e => e.lead_id === l.id && liveStages.has(e.to_status_id) && Date.parse(e.created_at) >= a && Date.parse(e.created_at) <= b));
+  // liveMode: 'end' — снимок на конец периода (недели, месяцы); 'during' — хотя бы раз за период (итог вверху).
+  function period(a,b,liveMode='end') {
     const inside = x => Date.parse(x.created_at) >= a && Date.parse(x.created_at) <= b;
     return PEOPLE.map(newbiz => {
       const owned = leads.filter(l => l.newbiz === newbiz);
-      // Живые диалоги — снимок на последний момент периода (b), а не сумма за период.
-      const live = owned.filter(l => Date.parse(l.created_at) <= b && liveStages.has(stageAt(l, b))).length;
+      const live = liveMode === 'during'
+        ? owned.filter(l => liveDuring(l, a, b)).length
+        : owned.filter(l => Date.parse(l.created_at) <= b && liveStages.has(stageAt(l, b))).length;
       const row = {newbiz, new: owned.filter(inside).length, live};
       for (const [key,id] of Object.entries(stages)) row[key] = new Set(arrivals.filter(e => inside(e) && id.has(e.to_status_id) && byId.get(e.lead_id).newbiz === newbiz).map(e => e.lead_id)).size;
       return row;
@@ -78,7 +83,7 @@ function aggregate(raw) {
     const month = new Intl.DateTimeFormat('ru-RU',{month:'long',timeZone:'Europe/Minsk'}).format(a);
     weeks.push(...period(a,b).map(r => ({week_start:iso(a), week: `${fmt(a)} — ${fmt(b)}`, month:month[0].toUpperCase()+month.slice(1),...r})));
   }
-  return {quarter:period(from,to),months,weeks,meta:{from:raw.period.current.from,to:raw.period.current.to}};
+  return {quarter:period(from,to,'during'),months,weeks,meta:{from:raw.period.current.from,to:raw.period.current.to}};
 }
 
 function main() {
